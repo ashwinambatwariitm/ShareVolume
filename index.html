@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Loading Entity Data...</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f7f6;
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            background-color: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+            padding: 40px;
+            width: 100%;
+            max-width: 800px;
+            text-align: center;
+            margin-top: 30px;
+        }
+        h1 {
+            color: #0056b3; /* Cigna blue-ish */
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            font-weight: 600;
+        }
+        .data-section {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-around;
+            gap: 25px;
+            margin-top: 40px;
+        }
+        .data-card {
+            background-color: #e8f5e9; /* Light green for max */
+            border-left: 5px solid #4CAF50; /* Green accent */
+            border-radius: 8px;
+            padding: 25px;
+            flex: 1;
+            min-width: 280px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+            transition: transform 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+            text-align: left;
+        }
+        .data-card:last-child {
+            background-color: #ffebee; /* Light red for min */
+            border-left: 5px solid #F44336; /* Red accent */
+        }
+        .data-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+        }
+        .data-card h2 {
+            margin-top: 0;
+            color: #3f51b5;
+            font-size: 1.6em;
+            margin-bottom: 20px;
+            border-bottom: 1px solid rgba(0,0,0,0.1);
+            padding-bottom: 10px;
+        }
+        .data-card p {
+            font-size: 1.1em;
+            margin-bottom: 10px;
+            color: #555;
+        }
+        .data-card p strong {
+            color: #000;
+            font-weight: 700;
+            margin-right: 8px;
+        }
+        .value {
+            font-size: 1.8em;
+            font-weight: 800;
+            color: #2e7d32; /* Darker green */
+            display: block;
+            margin-top: 10px;
+        }
+        .data-card:last-child .value {
+            color: #c62828; /* Darker red */
+        }
+        .year {
+            font-size: 1.2em;
+            font-style: italic;
+            color: #777;
+            margin-top: 5px;
+        }
+        footer {
+            margin-top: auto; /* Pushes footer to the bottom */
+            padding-top: 30px;
+            color: #999;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1 id="share-entity-name">Loading Entity Name...</h1>
+
+        <div class="data-section">
+            <div class="data-card">
+                <h2>Maximum Outstanding Shares</h2>
+                <p>
+                    <strong>Value:</strong> <span id="share-max-value" class="value"></span>
+                </p>
+                <p>
+                    <strong>Fiscal Year:</strong> <span id="share-max-fy" class="year"></span>
+                </p>
+            </div>
+
+            <div class="data-card">
+                <h2>Minimum Outstanding Shares</h2>
+                <p>
+                    <strong>Value:</strong> <span id="share-min-value" class="value"></span>
+                </p>
+                <p>
+                    <strong>Fiscal Year:</strong> <span id="share-min-fy" class="year"></span>
+                </p>
+            </div>
+        </div>
+    </div>
+    <footer>
+        Data fetched from SEC EDGAR API.
+    </footer>
+
+    <script>
+        // Function to format numbers with commas
+        function formatNumber(num) {
+            return num.toLocaleString();
+        }
+
+        async function fetchCompanyData(cik) {
+            const defaultCik = '0001739940'; // Cigna's CIK
+            const currentCik = cik || defaultCik;
+            let secApiUrl = `https://data.sec.gov/api/xbrl/companyconcept/CIK${currentCik}/dei/EntityCommonStockSharesOutstanding.json`;
+
+            const urlParams = new URLSearchParams(window.location.search);
+            const queryCik = urlParams.get('CIK');
+
+            // Use a CORS proxy only if a specific CIK is provided via query parameter
+            // and it's not the default Cigna CIK.
+            if (queryCik && queryCik.length === 10 && /^\d+$/.test(queryCik) && queryCik !== defaultCik) {
+                // Using a public CORS proxy as suggested. In a production environment, a dedicated backend proxy is recommended.
+                secApiUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(secApiUrl)}`;
+            }
+
+            try {
+                // For client-side fetch, the browser automatically sends its User-Agent.
+                // Custom User-Agent headers are primarily for server-side requests to the SEC API.
+                const response = await fetch(secApiUrl);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const data = await response.json();
+
+                const entityName = data.entityName || "Unknown Entity";
+                const sharesData = data.units?.shares || [];
+
+                const filteredShares = [];
+                for (const entry of sharesData) {
+                    // Filter for entries where 'fy' is a string representing a year > 2020 and 'val' is a number
+                    if (entry.fy && typeof entry.fy === 'string' && entry.val !== undefined && typeof entry.val === 'number') {
+                        try {
+                            if (parseInt(entry.fy) > 2020) {
+                                filteredShares.push(entry);
+                            }
+                        } catch (e) {
+                            // console.warn(`Skipping entry with invalid fy format: ${entry.fy}`);
+                        }
+                    }
+                }
+
+                if (filteredShares.length === 0) {
+                    updateUI(entityName, { val: 'N/A', fy: 'N/A' }, { val: 'N/A', fy: 'N/A' });
+                    return;
+                }
+
+                // Find max and min values along with their fiscal years
+                let maxValEntry = filteredShares[0];
+                let minValEntry = filteredShares[0];
+
+                for (let i = 1; i < filteredShares.length; i++) {
+                    const currentEntry = filteredShares[i];
+                    if (currentEntry.val > maxValEntry.val) {
+                        maxValEntry = currentEntry;
+                    }
+                    if (currentEntry.val < minValEntry.val) {
+                        minValEntry = currentEntry;
+                    }
+                }
+
+                const maxData = { val: maxValEntry.val, fy: maxValEntry.fy };
+                const minData = { val: minValEntry.val, fy: minValEntry.fy };
+
+                updateUI(entityName, maxData, minData);
+
+            } catch (error) {
+                console.error("Failed to fetch or process company data:", error);
+                const errorMessage = "Error Loading Data";
+                updateUI(errorMessage, { val: 'Error', fy: 'N/A' }, { val: 'Error', fy: 'N/A' });
+            }
+        }
+
+        // Updates the HTML elements with the fetched data
+        function updateUI(entityName, max, min) {
+            document.title = `${entityName} - Share Data`;
+            document.getElementById('share-entity-name').textContent = `${entityName} - Outstanding Shares`;
+            document.getElementById('share-max-value').textContent = typeof max.val === 'number' ? formatNumber(max.val) : max.val;
+            document.getElementById('share-max-fy').textContent = max.fy;
+            document.getElementById('share-min-value').textContent = typeof min.val === 'number' ? formatNumber(min.val) : min.val;
+            document.getElementById('share-min-fy').textContent = min.fy;
+        }
+
+        // Initial load logic: check for CIK parameter or default to Cigna
+        document.addEventListener('DOMContentLoaded', () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            const cikParam = urlParams.get('CIK');
+
+            if (cikParam && cikParam.length === 10 && /^\d+$/.test(cikParam)) {
+                fetchCompanyData(cikParam);
+            } else {
+                fetchCompanyData('0001739940'); // Default to Cigna's CIK
+            }
+        });
+    </script>
+</body>
+</html>
